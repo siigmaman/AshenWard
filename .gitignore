@@ -1,0 +1,22 @@
+# Unreal Engine
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+Build/
+Content/Developers/
+Content/Collections/
+*.sln
+*.suo
+*.sdf
+*.VC.db
+*.xcworkspace
+*.xcodeproj
+*.code-workspace
+.vs/
+.vscode/
+.idea/
+.cache/
+.DS_Store
+*.log
+*.dSYM
