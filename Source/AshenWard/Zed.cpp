@@ -61,13 +61,14 @@ void AZed::Impact(bool bDirect,bool bFrost,float Amount)
     if(HP<=0)return;
     bAlert=true;
     if(bDirect){
+        const bool bCold=State==EZedState::Frozen||State==EZedState::Slow;
         HP=0;
         Change(EZedState::Dead);
         GetCharacterMovement()->DisableMovement();
         SetActorEnableCollision(false);
         SetLifeSpan(4.5f);
         auto G=GetWorld()->GetAuthGameMode<AWardMode>();
-        ++G->Kills; G->Points+=100; G->HitFlash=.2f;
+        G->Reward(GetActorLocation(),bCold);
     }else if(bFrost){
         bEnraged=false;
         SlowLeft=5.6f;
@@ -143,7 +144,7 @@ void AZed::Tick(float Dt)
     Super::Tick(Dt);
     if(State==EZedState::Dead)return;
     auto G=GetWorld()->GetAuthGameMode<AWardMode>();
-    if(!G||!G->Hero||!G->Hero->Health){
+    if(!G||!G->Hero||!G->bStarted||!G->Hero->Health){
         if(State!=EZedState::Idle)Change(EZedState::Idle);
         return;
     }

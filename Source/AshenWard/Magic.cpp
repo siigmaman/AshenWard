@@ -1,5 +1,6 @@
 #include "Magic.h"
 #include "WardGame.h"
+#include "Eclipse.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/PointLightComponent.h"
@@ -17,6 +18,7 @@ AWardEffect::AWardEffect()
     Zone->SetCollisionResponseToAllChannels(ECR_Ignore);
     Zone->SetCollisionResponseToChannel(ECC_Pawn,ECR_Block);
     Zone->SetCollisionResponseToChannel(ECC_WorldStatic,ECR_Block);
+    Zone->SetCollisionResponseToChannel(ECC_WorldDynamic,ECR_Block);
     Zone->SetGenerateOverlapEvents(false);
     Core=CreateDefaultSubobject<UStaticMeshComponent>("Core");
     Shards=CreateDefaultSubobject<UInstancedStaticMeshComponent>("Sparks");
@@ -74,6 +76,7 @@ void AWardEffect::Detonate(FVector Where,AActor* Direct)
     bProjectile=false;
     Zone->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     if(auto Z=Cast<AZed>(Direct))Z->Impact(true,false,100);
+    if(auto Eye=Cast<AEclipse>(Direct))Eye->HitEye();
     Create(GetWorld(),Where,false,Range);
     Destroy();
 }

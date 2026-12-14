@@ -1,6 +1,7 @@
 #include "WardGame.h"
 #include "WardAnim.h"
 #include "Magic.h"
+#include "Eclipse.h"
 #include "Camera/CameraComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Components/PointLightComponent.h"
@@ -54,7 +55,7 @@ void AMage::BeginPlay()
     if(Controller){
         Controller->SetControlRotation(FRotator(-3.3,GetActorRotation().Yaw,0));
 #if !UE_BUILD_SHIPPING
-        if(FParse::Param(FCommandLine::Get(),TEXT("WardTest")))Controller->SetIgnoreLookInput(true);
+        if(FParse::Param(FCommandLine::Get(),TEXT("WardTest")) || FParse::Param(FCommandLine::Get(),TEXT("WardPlus")))Controller->SetIgnoreLookInput(true);
 #endif
     }
 }
@@ -68,30 +69,44 @@ void AMage::SetupPlayerInputComponent(UInputComponent* IC)
     IC->BindAxis("Pitch",this,&AMage::Look);
     IC->BindKey(EKeys::LeftMouseButton,IE_Pressed,this,&AMage::Fire);
     IC->BindKey(EKeys::RightMouseButton,IE_Pressed,this,&AMage::Ice);
+    IC->BindKey(EKeys::SpaceBar,IE_Pressed,this,&AMage::Blink);
+    IC->BindKey(EKeys::Q,IE_Pressed,this,&AMage::CallStorm);
+    for(const FKey& Key:{EKeys::Enter,EKeys::P,EKeys::M,EKeys::One,EKeys::Two,EKeys::Three}){
+        IC->BindKey(Key,IE_Pressed,this,&AMage::MenuKey).bExecuteWhenPaused=true;
+    }
     IC->BindKey(EKeys::R,IE_Pressed,this,&AMage::Restart);
     IC->BindKey(EKeys::H,IE_Pressed,this,&AMage::ToggleRadii);
 }
-void AMage::Forward(float V){if(Health>0)AddMovementInput(GetActorForwardVector(),V);}
-void AMage::Strafe(float V){if(Health>0)AddMovementInput(GetActorRightVector(),V);}
-void AMage::Turn(float V){if(Health>0)AddControllerYawInput(V*.84f);}
-void AMage::Look(float V){if(Health>0)AddControllerPitchInput(V*.68f);}
+void AMage::Forward(float V){if(Health>0&&GetWorld()->GetAuthGameMode<AWardMode>()->bStarted)AddMovementInput(GetActorForwardVector(),V);}
+void AMage::Strafe(float V){if(Health>0&&GetWorld()->GetAuthGameMode<AWardMode>()->bStarted)AddMovementInput(GetActorRightVector(),V);}
+void AMage::Turn(float V){if(Health>0&&GetWorld()->GetAuthGameMode<AWardMode>()->bStarted)AddControllerYawInput(V*.84f);}
+void AMage::Look(float V){if(Health>0&&GetWorld()->GetAuthGameMode<AWardMode>()->bStarted)AddControllerPitchInput(V*.68f);}
 void AMage::ToggleRadii(){if(auto* G=GetWorld()->GetAuthGameMode<AWardMode>())G->bRadii=!G->bRadii;}
-void AMage::Restart(){if(Health<=0 && GetWorld()->GetAuthGameMode<AWardMode>()->EndAge>2.1f) UGameplayStatics::OpenLevel(this,TEXT("/Game/Temple/Sanctum"));}
+void AMage::Restart(){if(Health<=0 && GetWorld()->GetAuthGameMode<AWardMode>()->EndAge>2.1f) UGameplayStatics::OpenLevel(this,TEXT("/Game/Temple/Sanctum"),true,TEXT("Retry"));}
 void AMage::Fire()
 {
     if(Health<=0||bCasting||FireCD>0)return;
-    FireCD=.74f; bCasting=true; bIce=false; bReleased=false; CastAge=0;
+    auto G=GetWorld()->GetAuthGameMode<AWardMode>();
+    if(!G->Playing())return;
+    bStorm=false;
+    FireCD=G->FireDelay(); bCasting=true; bIce=false; bReleased=false; CastAge=0;
 }
 void AMage::Ice()
 {
-    if(Health<=0||bCasting||FrostCD>0)return;
-    FrostCD=6.f; bCasting=true; bIce=true; bReleased=false; CastAge=0;
+    if(Health<=0||FrostCD>0)return;
+    if(bCasting){if(!bIce)Queued=1;return;}
+    auto G=GetWorld()->GetAuthGameMode<AWardMode>();
+    if(!G->Playing())return;
+    bStorm=false;
+    Queued=0;
+    FrostCD=G->FrostDelay(); bCasting=true; bIce=true; bReleased=false; CastAge=0;
 }
 
 void AMage::Release()
 {
     bReleased=true;
     auto* G=GetWorld()->GetAuthGameMode<AWardMode>();
+    if(bStorm){G->Storm();return;}
     if(bIce){
         AWardEffect::Create(GetWorld(),GetActorLocation(),true,G->FrostRadius);
         return;
@@ -116,6 +131,8 @@ void AMage::Tick(float Dt)
 {
     Super::Tick(Dt);
     Wound=FMath::Max(0.f,Wound-Dt);
+    Invulnerable=FMath::Max(0.f,Invulnerable-Dt);
+    BlinkCD=FMath::Max(0.f,BlinkCD-Dt);
     if(Health<=0){
         if(auto Boom=FindComponentByClass<USpringArmComponent>()){
             Boom->TargetArmLength=FMath::FInterpTo(Boom->TargetArmLength,695.f,Dt,2.4f);
@@ -125,17 +142,24 @@ void AMage::Tick(float Dt)
         return;
     }
     auto PC=Cast<APlayerController>(Controller);
-    if(!PC)return;
+    if(!PC||!GetWorld()->GetAuthGameMode<AWardMode>()->bStarted)return;
     bool Walk=PC->IsInputKeyDown(EKeys::LeftShift);
     FireCD=FMath::Max(0.f,FireCD-Dt);
     FrostCD=FMath::Max(0.f,FrostCD-Dt);
+    if(!bCasting && Queued){
+        const int Next=Queued;
+        Queued=0;
+        if(Next==1)Ice();else CallStorm();
+    }
     if(PC->IsInputKeyDown(EKeys::LeftMouseButton))Fire();
     GetCharacterMovement()->MaxWalkSpeed=bCasting?168:(Walk?185:420);
     FVector V=GetActorRotation().UnrotateVector(GetVelocity());
     int Pose=0;
+    const auto G=GetWorld()->GetAuthGameMode<AWardMode>();
+    GetMesh()->GlobalAnimRateScale=bCasting&&!bIce?.68f/(G->FireDelay()-.06f):1.f;
     if(bCasting){
         Rest=0;
-        CastAge+=Dt;
+        CastAge+=Dt*GetMesh()->GlobalAnimRateScale;
         Pose=bIce?10:9;
         if(!bReleased && CastAge>=(bIce?.551f:.283f))Release();
         if(CastAge>=(bIce?.95f:.68f))bCasting=false;
@@ -148,20 +172,21 @@ void AMage::Tick(float Dt)
         if(Rest>7)Pose=12;
         if(Rest>12.2f)Rest=0;
     }
-    Hand->SetLightColor(bCasting && bIce?FLinearColor(.07,.6,1):FLinearColor(1,.33,.06));
+    Hand->SetLightColor(bCasting&&bStorm?FLinearColor(.62,.18,1):bCasting && bIce?FLinearColor(.07,.6,1):FLinearColor(1,.33,.06));
     Hand->SetIntensity(bCasting&&!bReleased?15:2.4);
     if(auto A=Cast<UWardAnim>(GetMesh()->GetAnimInstance()))A->PoseIndex=Pose;
 }
 
 void AMage::WoundPlayer()
 {
-    if(Health<=0||Wound>0)return;
+    if(Health<=0||Wound>0||Invulnerable>0)return;
     auto G=GetWorld()->GetAuthGameMode<AWardMode>();
     Wound=.52f;
     Health=FMath::Max(0,Health-20);
     G->Play("Hurt",GetActorLocation());
     if(!Health){
         bCasting=false;
+        GetMesh()->GlobalAnimRateScale=1.f;
         Hand->SetIntensity(0);
         bUseControllerRotationYaw=false;
         GetCharacterMovement()->StopMovementImmediately();

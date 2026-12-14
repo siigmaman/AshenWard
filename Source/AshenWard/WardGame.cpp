@@ -1,5 +1,6 @@
 #include "WardGame.h"
 #include "Magic.h"
+#include "Eclipse.h"
 #include "Temple.h"
 #include "Engine/World.h"
 #include "Engine/OverlapResult.h"
@@ -7,6 +8,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/AudioComponent.h"
 #include "Misc/ConfigCacheIni.h"
 #include "UnrealClient.h"
 #include "GameFramework/PlayerController.h"
@@ -32,12 +34,20 @@ void AWardMode::BeginPlay()
     Hero->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
     GConfig->GetInt(TEXT("AshenWard"),TEXT("Score"),Record,GGameUserSettingsIni);
     GConfig->GetFloat(TEXT("AshenWard"),TEXT("BestTime"),BestTime,GGameUserSettingsIni);
-    for(const FString Name: TArray<FString>{"Roar","Cast","Burst","Ice","Hurt","Night","Bell"}){
+    for(const FString Name: TArray<FString>{"Roar","Cast","Burst","Ice","Hurt","Night","Bell","Veil","Blink","Thunder","Omen","Chime","Crown"}){
         auto Sound=LoadObject<USoundBase>(nullptr,*("/Game/Audio/"+Name+"."+Name));
         if(Sound) Audio.Add(FName(*Name),Sound);
     }
     UGameplayStatics::SpawnSound2D(this,Audio.FindRef("Night"),.31f);
-    Play("Bell",Hero->GetActorLocation(),.47f);
+    Music=UGameplayStatics::SpawnSound2D(this,Audio.FindRef("Veil"),.32f);
+    AEclipse::Spawn(GetWorld(),FVector::ZeroVector,ESigil::Cinders);
+    GConfig->GetBool(TEXT("AshenWard"),TEXT("Music"),bMusic,GGameUserSettingsIni);
+    if(Music) Music->SetVolumeMultiplier(bMusic?.32f:0.f);
+#if !UE_BUILD_SHIPPING
+    bExtraTest=FParse::Param(FCommandLine::Get(),TEXT("WardPlus"));
+    if(FParse::Param(FCommandLine::Get(),TEXT("WardTest"))&&!bExtraTest)BeginRound();
+#endif
+    if(UGameplayStatics::HasOption(OptionsString,TEXT("Retry")))BeginRound();
     for(const FVector At:TArray<FVector>{{610,65,96},{825,-177,96},{940,295,96},{-370,-1430,96},
         {-630,1660,96},{1630,-1030,96},{-2520,445,96},{1890,1850,96},{-1980,-1750,96}}) SpawnZed(At);
     UE_LOG(LogTemp,Display,TEXT("Sanctum ready. Mage %s, zombies %d, sounds %d"),*Hero->GetActorLocation().ToString(),Horde.Num(),Audio.Num());
@@ -77,16 +87,25 @@ void AWardMode::Tick(float Dt)
     if(!IsValid(Hero)) return;
     Horde.RemoveAll([](AZed* Z){return !IsValid(Z)||Z->HP<=0;});
 #if !UE_BUILD_SHIPPING
-    if(FParse::Param(FCommandLine::Get(),TEXT("WardTest")))CheckRun(Dt);
+    if(bExtraTest) TestEclipse(Dt);
+    else if(FParse::Param(FCommandLine::Get(),TEXT("WardTest")))CheckRun(Dt);
 #endif
     if(Hero->Health<=0){EndAge+=Dt;return;}
+    if(!bStarted||bChoosing)return;
     Time+=Dt;
+    BannerTime=FMath::Max(0.f,BannerTime-Dt);
+    for(auto& Popup:Popups)Popup.Life-=Dt;
+    Popups.RemoveAll([](const FScorePopup& P){return P.Life<=0;});
+    if((ChainTime-=Dt)<=0)Chain=0;
+    if(Time>=NextEye&&!IsValid(Eye))SummonEye();
     HitFlash=FMath::Max(0.f,HitFlash-Dt);
     int32 Current=1+int32(Time/30);
     if(Current!=Wave){
         Wave=Current;
         Play("Bell",Hero->GetActorLocation());
         Hero->Health=FMath::Min(100,Hero->Health+15);
+        bChoosing=UGameplayStatics::SetGamePaused(this,true);
+        if(bChoosing)return;
     }
     if(Time>=NextSpawn){
         NextSpawn=Time+FMath::Max(1.25f,4.7f-.44f*Wave);
@@ -121,10 +140,11 @@ void AWardMode::EndRun()
 {
     Record=FMath::Max(Record,Points);
     BestTime=FMath::Max(BestTime,Time);
+    if(IsValid(Eye))Eye->Destroy();
     for(TActorIterator<AWardEffect> It(GetWorld());It;++It) It->Destroy();
     Play("Bell",Hero->GetActorLocation(),.75);
 #if !UE_BUILD_SHIPPING
-    if(FParse::Param(FCommandLine::Get(),TEXT("WardTest")))return;
+    if(bExtraTest||FParse::Param(FCommandLine::Get(),TEXT("WardTest")))return;
 #endif
     GConfig->SetInt(TEXT("AshenWard"),TEXT("Score"),Record,GGameUserSettingsIni);
     GConfig->SetFloat(TEXT("AshenWard"),TEXT("BestTime"),BestTime,GGameUserSettingsIni);

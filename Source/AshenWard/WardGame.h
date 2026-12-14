@@ -9,6 +9,15 @@ class USphereComponent;
 class UPointLightComponent;
 class AZed;
 class AMage;
+class AEclipse;
+class UAudioComponent;
+
+struct FScorePopup
+{
+    FVector Point;
+    int32 Amount;
+    float Life;
+};
 
 UCLASS(Config=Game)
 class ASHENWARD_API AWardMode : public AGameModeBase
@@ -41,6 +50,29 @@ public:
     float Time=0, NextSpawn=6, HitFlash=0, EndAge=0, BestTime=0;
     int32 Points=0,Kills=0,Wave=1,Record=0;
     bool bRadii=false;
+    bool bStarted=false, bChoosing=false, bMusic=true, bStormKill=false;
+    int32 Charge=0, Chain=0, MaxChain=0, Eyes=0;
+    int32 Blessings[3]={0,0,0};
+    float ChainTime=0, NextEye=18, BannerTime=0;
+    FString Banner;
+    TArray<FScorePopup> Popups;
+    UPROPERTY()
+    TObjectPtr<AEclipse> Eye;
+    UPROPERTY()
+    TObjectPtr<UAudioComponent> Music;
+    void BeginRound();
+    void Choose(int32 Index);
+    void ToggleMusic();
+    void Announce(const FString& Title,float Duration=2);
+    void Reward(FVector At,bool Frozen);
+    void Storm();
+    void SummonEye();
+    void WinEye(FVector At);
+    float FireDelay()const{return .74f-.066f*Blessings[0];}
+    float FrostDelay()const{return 6.f-.8f*Blessings[1];}
+    float DashDelay()const{return 2.8f-.42f*Blessings[2];}
+    bool Playing() const;
+
     void Play(FName Sound,FVector Point,float Volume=1);
     void Area(FVector Point,bool bFrost);
     bool Clear(FVector From,FVector To) const;
@@ -51,6 +83,8 @@ private:
 #if !UE_BUILD_SHIPPING
     void CheckRun(float Dt);
     float TestClock=0;
+    bool bExtraTest=false;
+    void TestEclipse(float Dt);
 #endif
 };
 
@@ -65,7 +99,11 @@ public:
     virtual void Tick(float Dt) override;
     int32 Health=100;
     float FireCD=0,FrostCD=0,Wound=0;
-    bool bCasting=false,bIce=false;
+    bool bCasting=false,bIce=false,bStorm=false;
+    float BlinkCD=0,Invulnerable=0;
+    void Blink();
+    void CallStorm();
+    void MenuKey(FKey Key);
     void WoundPlayer();
     void Fire();
     void Ice();
@@ -77,6 +115,7 @@ private:
     void Look(float V);
     void Turn(float V);
     void Release();
+    int32 Queued=0;
     float CastAge=0,Rest=0;
     bool bReleased=false;
     UPROPERTY()
@@ -113,4 +152,8 @@ class ASHENWARD_API AWardHUD : public AHUD
     GENERATED_BODY()
 public:
     virtual void DrawHUD() override;
+    UPROPERTY()
+    TObjectPtr<class UFont> Headline;
+    UPROPERTY()
+    TObjectPtr<class UFont> BodyFont;
 };
